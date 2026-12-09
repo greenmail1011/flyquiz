@@ -192,6 +192,8 @@ body.stage{background:var(--stage);color:#fff;overflow:hidden}
 .bar.dim{opacity:.3}
 .summary{font-size:1.3em;text-align:center;opacity:.9}
 .summary b{color:#7ff0b0;font-size:1.3em}
+.explain{background:rgba(255,213,107,.14);border-left:.3em solid #ffd56b;border-radius:.4em;padding:.5em .9em;font-size:1.15em;line-height:1.5;flex:none}
+.pexp{margin-top:.8rem;background:rgba(0,0,0,.18);border-radius:.7rem;padding:.6rem .8rem;font-size:.95rem;line-height:1.5;text-align:left}
 .tlist{display:flex;flex-direction:column;gap:.4em;min-width:50%}
 .trow{display:flex;justify-content:space-between;gap:1em;background:rgba(255,255,255,.1);border-radius:.5em;padding:.4em .9em;font-size:1.25em;font-weight:700}
 .trow.good{background:var(--good)}
@@ -566,7 +568,7 @@ const modeBadge = () => CFG ? '' : '<span class="demo-badge">試玩模式：尚�
 
 /* ================= 題組資料 ================= */
 function newQ(type) {
-  const q = { id: rand(6), type, text: '', options: [], correct: [], answers: [], time: 20, double: false };
+  const q = { id: rand(6), type, text: '', options: [], correct: [], answers: [], time: 20, double: false, explain: '' };
   if (type === 'mc') { q.options = ['', '', '', '']; q.correct = [0]; }
   if (type === 'tf') { q.options = ['對', '錯']; q.correct = [0]; q.time = 10; }
   if (type === 'poll') { q.options = ['', '', '']; }
@@ -576,7 +578,7 @@ function newQ(type) {
   return q;
 }
 function changeType(q, type) {
-  const n = newQ(type); n.id = q.id; n.text = q.text; n.double = q.double;
+  const n = newQ(type); n.id = q.id; n.text = q.text; n.double = q.double; n.explain = q.explain || '';
   const filled = toArr(q.options).filter(o => o && o !== '對' && o !== '錯');
   if (['mc', 'poll', 'order'].includes(type) && filled.length) { n.options = filled.slice(0, 6); while (n.options.length < 2) n.options.push(''); }
   return n;
@@ -588,7 +590,7 @@ function normalizeQuiz(raw) {
     q.options = toArr(q.options).map(x => String(x == null ? '' : x));
     q.correct = toArr(q.correct).map(Number);
     q.answers = toArr(q.answers).map(x => String(x == null ? '' : x));
-    q.time = Number(q.time) || 20; q.double = !!q.double; q.id = q.id || rand(6);
+    q.time = Number(q.time) || 20; q.double = !!q.double; q.id = q.id || rand(6); q.explain = String(q.explain || '');
     return q;
   });
   return quiz;
@@ -615,7 +617,7 @@ function validateQuiz(quiz) {
 function cleanQuiz(quiz) {
   const qz = JSON.parse(JSON.stringify(normalizeQuiz(quiz)));
   qz.questions = qz.questions.map(q => {
-    q.text = q.text.trim();
+    q.text = q.text.trim(); q.explain = (q.explain || '').trim();
     if (q.type === 'mc' || q.type === 'poll') {
       const keep = []; const corr = [];
       q.options.forEach((o, i) => { if (o.trim()) { if (q.correct.includes(i)) corr.push(keep.length); keep.push(o.trim()); } });
@@ -807,6 +809,7 @@ function rowsToQuestions(rows) {
     const options = [r[2], r[3], r[4], r[5]].map(x => x || '');
     const ans = r[6] || ''; const sec = parseInt(r[7], 10);
     if (sec >= 5 && sec <= 240) q.time = sec;
+    if (r[8]) q.explain = r[8].replace(/\\n/g, '\n');
     if (type === 'mc' || type === 'poll' || type === 'order') {
       q.options = options.filter(Boolean);
       if (q.options.length < 2) { errs.push('第 ' + line + ' 列：選項少於 2 個'); return; }
@@ -849,8 +852,8 @@ async function readQuestionFile(file) {
   return parseDelimited(decodeText(buf));
 }
 const TEMPLATE_CSV = [
-  '題型,題目,選項A,選項B,選項C,選項D,答案,秒數',
-  '選擇,台灣最高的山是？,玉山,雪山,合歡山,阿里山,A,20',
+  '題型,題目,選項A,選項B,選項C,選項D,答案,秒數,解析',
+  '選擇,台灣最高的山是？,玉山,雪山,合歡山,阿里山,A,20,玉山海拔約 3952 公尺',
   '選擇,下面哪些是偶數？（多個正確，學生選其中一個就算對）,1,2,3,4,"B,D",20',
   '是非,一大氣壓下水在 100°C 沸騰,,,,,對,10',
   '填答,一打是幾個？,,,,,12|十二,20',
@@ -891,6 +894,9 @@ function teamStandings(tc, players, scoreOf) {
 }
 function correctOrder(perm) { return perm.map((_, k) => perm.indexOf(k)); }
 function revealPayload(q, perm) {
+  const r = revealCore(q, perm); if (q.explain) r.explain = q.explain; return r;
+}
+function revealCore(q, perm) {
   if (q.type === 'mc' || q.type === 'tf') return { correct: q.correct };
   if (q.type === 'type') return { answers: q.answers };
   if (q.type === 'order') return { order: correctOrder(perm || []) };
@@ -1105,7 +1111,7 @@ function playerHTML(P, key) {
     if (rv.correct) right = toArr(rv.correct).map(i => optLabel(cur, i)).join('、');
     if (rv.answers) right = toArr(rv.answers).join(' / ');
     if (rv.order) right = toArr(rv.order).map(j => toArr(cur.options)[j]).join(' → ');
-    const rank = (sc.rank ? '<div style="margin-top:.6rem">目前第 <b>' + sc.rank + '</b> 名</div>' : '') + teamRank;
+    const rank = (sc.rank ? '<div style="margin-top:.6rem">目前第 <b>' + sc.rank + '</b> 名</div>' : '') + teamRank + (rv.explain ? '<div class="pexp">💡 ' + esc(rv.explain) + '</div>' : '');
     if (last && last.ok) return center('<div class="pres-ok"><div class="pemo">🎉</div><div class="pbig">答對了！</div><div class="pts">+' + last.pts + '</div>' + (sc.streak > 1 ? '<div>連續答對 ' + sc.streak + ' 題 🔥</div>' : '') + rank + '</div>');
     if (last && last.answered) return center('<div class="pres-bad"><div class="pemo">😵</div><div class="pbig">答錯了</div><div style="margin-top:.4rem">正確答案：' + esc(right) + '</div>' + rank + '</div>');
     return center('<div class="pres-none"><div class="pemo">🙈</div><div class="pbig">沒有作答</div><div style="margin-top:.4rem">正確答案：' + esc(right) + '</div>' + rank + '</div>');
@@ -1195,7 +1201,7 @@ async function viewLibrary() {
     try {
       let data = JSON.parse(decodeText(await f.arrayBuffer()));
       data = Array.isArray(data) ? data : [data];
-      data.forEach(d => { const q = normalizeQuiz(d); q.id = rand(8); delete q.pubId; Store.put(q); });
+      const base = Date.now(); data.map((d, i) => { const q = normalizeQuiz(d); q.id = rand(8); delete q.pubId; q.updatedAt = base - i; return q; }).reverse().forEach(q => Store.put(q, true));
       toast('已匯入 ' + data.length + ' 個題組'); viewLibrary();
     } catch (err) { alertBox('匯入失敗', '這不是飛答的題組備份檔。'); }
   };
@@ -1254,6 +1260,7 @@ async function viewEditor(id) {
       '<div><span class="fl">題型</span><div class="seg">' + Object.keys(TYPES).map(t => '<button data-ty="' + t + '" class="' + (t === q.type ? 'on' : '') + '">' + TYPES[t].icon + ' ' + TYPES[t].name + '</button>').join('') + '</div></div>' +
       '<div><span class="fl">題目</span><textarea class="in" id="qt" rows="4" maxlength="1200" placeholder="輸入題目。程式碼可以用 ``` 包起來，會以程式碼格式顯示。"></textarea></div>' +
       opts +
+      '<div><span class="fl">解析（選填，公布答案時顯示）</span><textarea class="in" id="qex" rows="2" maxlength="400" placeholder="例如：只有前鋒能穿過對方球門得分。"></textarea></div>' +
       '<div class="rowflex"><div><span class="fl">作答時間</span><select class="in" id="qtm" style="width:auto">' + TIMES.map(s => '<option value="' + s + '"' + (s === q.time ? ' selected' : '') + '>' + (s < 60 ? s + ' 秒' : (s / 60) + ' 分鐘') + '</option>').join('') + '</select></div>' +
       (TYPES[q.type].scored ? '<label class="rowflex" style="gap:.4rem;margin-top:1.4rem;cursor:pointer"><input type="checkbox" id="qdb"' + (q.double ? ' checked' : '') + '> 雙倍分數</label>' : '') + '</div>' +
       '<div class="rowflex"><button class="btn sm" id="mu">↑ 上移</button><button class="btn sm" id="md">↓ 下移</button><button class="btn sm" id="dup">複製這題</button><span class="sp" style="flex:1"></span><button class="btn sm danger" id="del">刪除這題</button></div>' +
@@ -1271,6 +1278,7 @@ async function viewEditor(id) {
     if ($('#addo')) $('#addo').onclick = () => { q.options.push(''); save(); drawMain(); const ins = $$('[data-o]'); ins[ins.length - 1].focus(); };
     if ($('#adda')) $('#adda').onclick = () => { q.answers.push(''); save(); drawMain(); const ins = $$('[data-a]'); ins[ins.length - 1].focus(); };
     $('#qtm').onchange = () => { q.time = +$('#qtm').value; save(); };
+    $('#qex').value = q.explain || ''; $('#qex').oninput = () => { q.explain = $('#qex').value; save(); };
     if ($('#qdb')) $('#qdb').onchange = () => { q.double = $('#qdb').checked; save(); };
     $('#mu').onclick = () => { if (sel > 0) { const a = quiz.questions; [a[sel - 1], a[sel]] = [a[sel], a[sel - 1]]; sel--; save(); drawList(); drawMain(); } };
     $('#md').onclick = () => { const a = quiz.questions; if (sel < a.length - 1) { [a[sel + 1], a[sel]] = [a[sel], a[sel + 1]]; sel++; save(); drawList(); drawMain(); } };
@@ -1286,7 +1294,7 @@ async function viewEditor(id) {
 }
 function importDialog(onAdd) {
   const m = showModal('<h3>匯入題目</h3>' +
-    '<p class="hint" style="margin-top:0">欄位順序：<b>題型、題目、選項A、選項B、選項C、選項D、答案、秒數</b>。可直接從 Excel 複製貼上，或選擇 .xlsx / .csv 檔（Big5 編碼的 CSV 也能讀）。</p>' +
+    '<p class="hint" style="margin-top:0">欄位順序：<b>題型、題目、選項A、選項B、選項C、選項D、答案、秒數、解析（選填）</b>。可直接從 Excel 複製貼上，或選擇 .xlsx / .csv 檔（Big5 編碼的 CSV 也能讀）。</p>' +
     '<div class="rowflex" style="margin-bottom:.6rem"><button class="btn sm" id="ifile">選擇檔案…</button><button class="btn sm ghost" id="itpl">下載範本</button><input type="file" id="if" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods" class="hidden"></div>' +
     '<textarea class="in" id="ita" rows="7" placeholder="或在這裡貼上 Excel 的表格內容…"></textarea>' +
     '<div id="ires" class="hint" style="margin-top:.6rem"></div>' +
@@ -1707,7 +1715,8 @@ function renderStage(eng) {
       body = '<div class="q-center">' + cloudHTML(toArr(stats.words)) + '</div>';
       summary = '<div class="summary">共 ' + n + ' 人回答</div>';
     }
-    stage.innerHTML = '<div class="qv">' + meta + '<div class="q-text" style="font-size:1.5em">' + fmt(q.text) + '</div>' + body + summary + '</div>';
+    const exp = rv.explain ? '<div class="explain">💡 ' + esc(rv.explain) + '</div>' : '';
+    stage.innerHTML = '<div class="qv">' + meta + '<div class="q-text" style="font-size:1.5em">' + fmt(q.text) + '</div>' + body + summary + exp + '</div>';
     return;
   }
   if (st.phase === 'board') {
