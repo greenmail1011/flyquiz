@@ -87,6 +87,9 @@ textarea.in{resize:vertical}
 .rost{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem;max-height:52vh;overflow:auto;padding:.2rem}
 .rbtn{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:.7em;padding:.7em .4em;font-size:1.05rem;font-weight:700;cursor:pointer}
 .rbtn:disabled{opacity:.35;text-decoration:line-through;cursor:not-allowed}
+.rme{border:0;background:var(--accent);color:#fff;border-radius:.8em;padding:.9em;font-size:1.2rem;font-weight:800;cursor:pointer}
+.bdmore{margin:.4rem 0 1.2rem}.bdmore summary{cursor:pointer;color:var(--muted,#666);padding:.3rem 0}
+.boardbar+.bd-wrap{margin-bottom:.6rem}
 .rmiss{text-align:center;color:var(--accent);font-size:.9rem}
 .lib-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.2rem}
 .resume{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fff0e8;border:1.5px solid #ffc7ad;border-radius:.9rem;padding:.8rem 1rem;margin-bottom:1rem}
@@ -754,7 +757,7 @@ function isUntouchedSample(q) { return q.title === SAMPLE_TITLE && q.questions.l
 const BOARD_PATH = 'library/board';
 const rosterList = text => Array.from(new Set(String(text || '').split(/[\n,，、\t;；]+/).map(s => s.trim().slice(0, 12)).filter(Boolean)));
 const Board = {
-  on() { try { return localStorage.getItem('feida-board-on') === '1'; } catch (e) { return false; } },
+  on() { try { return localStorage.getItem('feida-board-on') !== '0'; } catch (e) { return true; } },
   setOn(v) { try { localStorage.setItem('feida-board-on', v ? '1' : '0'); } catch (e) {} },
   _local() { try { return JSON.parse(localStorage.getItem('feida-board')) || {}; } catch (e) { return {}; } },
   _save(v) { try { localStorage.setItem('feida-board', JSON.stringify(v)); } catch (e) {} },
@@ -1020,7 +1023,7 @@ async function route() {
     if (r === '' || r === 'join') return await viewJoin(a);
     if (r === 'play') return await viewPlay(a);
     if (r === 'host') return await viewLibrary();
-    if (r === 'board') return await viewBoard();
+    if (r === 'board') { location.hash = '#/host'; return; }
     if (r === 'edit') return await viewEditor(a);
     if (r === 'game') return await viewGame(a);
     if (r === 'present') return await viewPresent(a);
@@ -1033,6 +1036,7 @@ async function route() {
 }
 
 /* ================= 學員：加入 ================= */
+const savedMe = () => { try { return localStorage.getItem('feida-me') || ''; } catch (e) { return ''; } };
 async function viewJoin(pin) {
   document.body.className = 'joinpage';
   app('<div class="join">' +
@@ -1070,16 +1074,19 @@ async function viewJoin(pin) {
   function showNick(label) {
     $('#s3').classList.add('hidden'); $('#s2').classList.remove('hidden'); $('#jb').classList.remove('hidden');
     $('#gt').textContent = 'PIN ' + fmtPin(okPin) + '　·　' + (label || '取一個暱稱吧');
-    $('#jb').textContent = '加入！'; $('#nm').focus();
+    $('#jb').textContent = '加入！'; if (!$('#nm').value) $('#nm').value = savedMe(); $('#nm').focus();
   }
   async function showRoster(ro) {
     let used = new Set();
     try { const pl = (await be.get('games/' + okPin + '/players')) || {}; Object.keys(pl).forEach(u => { if (u !== be.uid && pl[u] && pl[u].name) used.add(pl[u].name); }); } catch (e) {}
     $('#s3').classList.remove('hidden');
-    $('#s3').innerHTML = '<div class="muted" style="text-align:center">PIN ' + fmtPin(okPin) + '　·　點選你的名字</div><div class="rost">' +
+    const me = savedMe();
+    $('#s3').innerHTML = '<div class="muted" style="text-align:center">PIN ' + fmtPin(okPin) + '　·　點選你的名字，沒有的話請輸入</div>' +
+      (me && ro.includes(me) && !used.has(me) ? '<button type="button" class="rme" id="rme">我是 ' + esc(me) + '</button><div class="muted" style="text-align:center;font-size:.85rem">不是你？從下面選自己的名字</div>' : '') + '<div class="rost">' +
       ro.map(n => '<button type="button" class="rbtn" data-n="' + esc(n) + '"' + (used.has(n) ? ' disabled' : '') + '>' + esc(n) + '</button>').join('') +
-      '</div><a href="#" class="rmiss" id="rmiss">名單裡找不到我 →</a>';
+      '</div><a href="#" class="rmiss" id="rmiss">我是新同學，輸入名字 →</a>';
     $$('.rbtn', $('#s3')).forEach(b => b.onclick = () => joinAs(b.dataset.n, true));
+    if ($('#rme')) $('#rme').onclick = () => joinAs(me, true);
     $('#rmiss').onclick = e => { e.preventDefault(); stage = 2; showNick('輸入你的名字'); };
   }
   async function joinAs(name, fromRoster) {
@@ -1089,7 +1096,7 @@ async function viewJoin(pin) {
         const pl = (await be.get('games/' + okPin + '/players')) || {};
         if (Object.keys(pl).some(u => u !== be.uid && pl[u] && pl[u].name === name)) { err('「' + name + '」已經有人選了，請找老師確認'); showRoster(toArr(await be.get('games/' + okPin + '/roster'))); return; }
       }
-      await be.set('games/' + okPin + '/players/' + be.uid, { name, at: TS }); location.hash = '#/play/' + okPin;
+      await be.set('games/' + okPin + '/players/' + be.uid, { name, at: TS }); try { localStorage.setItem('feida-me', name); } catch (e) {} location.hash = '#/play/' + okPin;
     } catch (e2) { err('加入失敗：' + e2.message); $('#jb').disabled = false; }
   }
   $('#jf').onsubmit = async e => {
@@ -1269,14 +1276,12 @@ async function viewLibrary() {
   onCleanup(unsub);
   const list = Store.list();
   const sess = HostSess.get();
-  let bd = null; try { bd = await Board.load(); } catch (e) {}
-  const bdNames = bd ? rosterList(bd.roster).length : 0, bdRuns = bd ? bd.runs.length : 0;
+  let bd = { runs: [] }; try { bd = await Board.load(); } catch (e) {}
   const fmtDate = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   app('<div class="topbar"><a href="#/" class="logo" style="text-decoration:none">飛<b>答</b></a><span class="muted">講師題庫</span><span class="sp"></span>' + accountHTML() + '</div>' +
     '<div class="lib">' +
     (sess && sess.pin ? '<div class="resume"><b>有一場活動還開著</b><span>PIN ' + fmtPin(sess.pin) + ' · ' + esc(sess.quiz.title) + '</span><span class="sp"></span><a class="btn primary sm" href="#/game/' + sess.pin + '">回到主持畫面</a><button class="btn sm" id="closeold">關閉它</button></div>' : '') +
-    '<div class="boardbar"><b>🏆 總積分榜</b><span class="muted">名單 ' + bdNames + ' 人 · 已累計 ' + bdRuns + ' 場</span><span class="sp"></span>' +
-      '<label class="bchk"><input type="checkbox" id="bon"' + (Board.on() ? ' checked' : '') + '> 開始活動時計入總積分榜</label><a class="btn sm" href="#/board">查看榜單 / 設定名單</a></div>' +
+    boardHTML(bd) +
     '<h1>我的題組</h1>' +
     '<div class="lib-actions"><button class="btn primary" id="new">＋ 新增題組</button><button class="btn" id="impq">匯入 Excel / CSV 成新題組</button><button class="btn" id="impj">匯入題組備份 (.json)</button><button class="btn" id="tpl">下載題目範本</button><input type="file" id="fq" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods" class="hidden"><input type="file" id="fj" accept=".json" class="hidden"></div>' +
     (list.length ? '<div class="cards">' + list.map(q => {
@@ -1287,7 +1292,7 @@ async function viewLibrary() {
     '</div>');
   const be = await getBackend('host').catch(() => null);
   if ($('#closeold')) $('#closeold').onclick = async () => { if (be) await closeGame(be, sess.pin); HostSess.clear(); viewLibrary(); };
-  $('#bon').onchange = e => { Board.setOn(e.target.checked); toast(e.target.checked ? '之後開的活動會計入總積分榜' : '之後開的活動不計入總積分榜'); };
+  bindBoard(bd, viewLibrary);
   $('#new').onclick = () => { const q = { id: rand(8), title: '新的題組', questions: [newQ('mc')] }; Store.put(q); location.hash = '#/edit/' + q.id; };
   $('#tpl').onclick = () => download('飛答題目範本.csv', '﻿' + TEMPLATE_CSV, 'text/csv;charset=utf-8');
   $('#impq').onclick = () => $('#fq').click();
@@ -1317,37 +1322,32 @@ async function viewLibrary() {
   $$('[data-del]').forEach(b => b.onclick = async () => { const q = Store.get(b.dataset.del); if (await confirmBox('刪除題組', '確定要刪除「' + esc(q.title) + '」嗎？刪除後無法復原。', '刪除', true)) { Store.del(q.id); viewLibrary(); } });
 }
 
-/* ================= 講師：總積分榜 ================= */
-async function viewBoard() {
-  if (CFG) { app('<div class="center-msg"><div class="muted">載入總積分榜…</div></div>'); }
-  let bd; try { bd = await Board.load(); } catch (e) { app('<div class="center-msg"><h2>讀取失敗</h2><p class="muted">' + esc(e.message) + '</p><a class="btn" href="#/host">回題庫</a></div>'); return; }
-  const names = rosterList(bd.roster);
-  const { cats, rows } = boardAgg(bd.runs, names);
+/* ================= 講師：總積分榜（顯示在題庫首頁） ================= */
+const boardNames = runs => Array.from(new Set([].concat.apply([], runs.map(r => r.per.map(p => p && p.name).filter(Boolean)))));
+function boardHTML(bd) {
+  const { cats, rows } = boardAgg(bd.runs, []);
   const fmtDate = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   const pct = r => r.n ? Math.round(r.c * 100 / r.n) + '%' : '–';
   const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : k;
-  app('<div class="topbar"><a class="btn ghost sm" href="#/host">← 題庫</a><b>🏆 總積分榜</b><span class="sp"></span><button class="btn sm" id="bx"' + (rows.length ? '' : ' disabled') + '>匯出 Excel</button></div>' +
-    '<div class="lib bd">' +
-    '<p class="hint">依「答對題數」排名；同一分類重玩，只取每位同學最好的一次。答對數相同時，用總分決定先後。</p>' +
-    (rows.length && bd.runs.length ? '<div class="bd-wrap"><table class="bd-table"><thead><tr><th>名次</th><th class="l">姓名</th><th>答對</th><th>答題</th><th>正確率</th><th>總分</th>' + cats.map(t => '<th class="cat" title="' + esc(t) + '">' + esc(catLabel(t)) + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map(r => '<tr class="' + (r.n ? '' : 'zero') + '"><td>' + (r.n ? medal(r.rank) : '–') + '</td><td class="l">' + esc(r.name) + '</td><td><b>' + r.c + '</b></td><td>' + r.n + '</td><td>' + pct(r) + '</td><td>' + r.s + '</td>' +
-        cats.map(t => { const x = r.by[t]; return '<td class="cat">' + (x ? x.c + '<small>/' + x.n + '</small>' : '–') + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>'
-      : '<div class="empty">還沒有成績。回到題庫，勾選「開始活動時計入總積分榜」後開一場活動，答完一題就會出現在這裡。</div>') +
-    '<h2>學員名單</h2><p class="hint">每行一位（或用逗號分隔）。學員加入活動時，從名單點選自己的名字，就能把不同分類的成績累計在同一個人身上。名單留空的話，就改用學員輸入的暱稱。</p>' +
-    '<textarea class="in" id="ro" rows="8" placeholder="王小明&#10;李小華&#10;陳大同">' + esc(names.join('\n')) + '</textarea>' +
-    '<div class="lib-actions" style="margin-top:.6rem"><button class="btn primary" id="rosave">儲存名單</button><span class="muted" id="rocount">' + names.length + ' 人</span></div>' +
-    '<h2>場次紀錄</h2>' +
-    (bd.runs.length ? '<div class="runs">' + bd.runs.slice().reverse().map(r => '<div class="run"><span><b>' + esc(catLabel(r.title)) + '</b></span><span class="muted">' + fmtDate(r.at) + ' · ' + r.per.length + ' 人</span><span class="sp"></span><button class="btn sm ghost danger" data-rd="' + esc(r.id) + '">移除這場</button></div>').join('') + '</div><div class="lib-actions" style="margin-top:.8rem"><button class="btn sm ghost danger" id="clr">清空全部成績（保留名單）</button></div>' : '<p class="muted">還沒有場次。</p>') +
-    '</div>');
-  $('#ro').oninput = () => { $('#rocount').textContent = rosterList($('#ro').value).length + ' 人'; };
-  $('#rosave').onclick = async () => { try { await Board.setRoster(rosterList($('#ro').value).join('\n')); toast('名單已儲存'); viewBoard(); } catch (e) { toast('儲存失敗：' + e.message, 4500); } };
-  $$('[data-rd]').forEach(b => b.onclick = async () => { if (await confirmBox('移除這場成績', '確定把這一場從總積分榜移除嗎？無法復原。', '移除', true)) { await Board.delRun(b.dataset.rd).catch(e => toast(e.message)); viewBoard(); } });
-  if ($('#clr')) $('#clr').onclick = async () => { if (await confirmBox('清空全部成績', '所有場次的成績都會刪除（學員名單保留）。無法復原。', '清空', true)) { await Board.clearRuns().catch(e => toast(e.message)); viewBoard(); } };
+  return '<div class="boardbar"><b>🏆 總積分榜</b><span class="muted">已累計 ' + bd.runs.length + ' 場 · ' + rows.length + ' 位同學</span><span class="sp"></span>' +
+    '<label class="bchk"><input type="checkbox" id="bon"' + (Board.on() ? ' checked' : '') + '> 開始活動時計入總積分榜</label><button class="btn sm" id="bx"' + (rows.length ? '' : ' disabled') + '>匯出 Excel</button></div>' +
+    (rows.length ? '<div class="bd-wrap"><table class="bd-table"><thead><tr><th>名次</th><th class="l">姓名</th><th>答對</th><th>答題</th><th>正確率</th><th>總分</th>' + cats.map(t => '<th class="cat" title="' + esc(t) + '">' + esc(catLabel(t)) + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(r => '<tr><td>' + medal(r.rank) + '</td><td class="l">' + esc(r.name) + '</td><td><b>' + r.c + '</b></td><td>' + r.n + '</td><td>' + pct(r) + '</td><td>' + r.s + '</td>' +
+        cats.map(t => { const x = r.by[t]; return '<td class="cat">' + (x ? x.c + '<small>/' + x.n + '</small>' : '–') + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>' +
+      '<p class="hint">依「答對題數」排名，相同時比總分；同一分類重玩只取最好的一次。名字來自同學自己加入時輸入的姓名，同學第一次輸入後，之後會直接點選。</p>' +
+      '<details class="bdmore"><summary>場次紀錄 / 管理</summary><div class="runs">' + bd.runs.slice().reverse().map(r => '<div class="run"><span><b>' + esc(catLabel(r.title)) + '</b></span><span class="muted">' + fmtDate(r.at) + ' · ' + r.per.length + ' 人</span><span class="sp"></span><button class="btn sm ghost danger" data-rd="' + esc(r.id) + '">移除這場</button></div>').join('') + '</div><div class="lib-actions" style="margin-top:.8rem"><button class="btn sm ghost danger" id="clr">清空全部成績</button></div></details>'
+      : '<div class="empty" style="margin-bottom:1rem">還沒有成績。勾選「開始活動時計入總積分榜」後開一場活動，同學加入並答完一題，就會出現在這裡。</div>');
+}
+function bindBoard(bd, rerender) {
+  const { cats, rows } = boardAgg(bd.runs, []);
+  $('#bon').onchange = e => { Board.setOn(e.target.checked); toast(e.target.checked ? '之後開的活動會計入總積分榜' : '之後開的活動不計入總積分榜'); };
+  $$('[data-rd]').forEach(b => b.onclick = async () => { if (await confirmBox('移除這場成績', '確定把這一場從總積分榜移除嗎？無法復原。', '移除', true)) { await Board.delRun(b.dataset.rd).catch(e => toast(e.message)); rerender(); } });
+  if ($('#clr')) $('#clr').onclick = async () => { if (await confirmBox('清空全部成績', '所有場次的成績都會刪除。無法復原。', '清空', true)) { await Board.clearRuns().catch(e => toast(e.message)); rerender(); } };
   $('#bx').onclick = async () => {
     try {
       if (!window.XLSX) await loadScript('lib/xlsx.full.min.js');
       const head = ['名次', '姓名', '答對題數', '答題數', '正確率', '總分'].concat(cats.map(catLabel));
-      const aoa = [head].concat(rows.map(r => [r.n ? r.rank : '', r.name, r.c, r.n, r.n ? r.c / r.n : '', r.s].concat(cats.map(t => r.by[t] ? r.by[t].c : ''))));
+      const aoa = [head].concat(rows.map(r => [r.rank, r.name, r.c, r.n, r.n ? r.c / r.n : '', r.s].concat(cats.map(t => r.by[t] ? r.by[t].c : ''))));
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), '總積分榜');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['分類', '時間', '姓名', '答對', '答題', '分數']].concat([].concat.apply([], bd.runs.map(r => r.per.map(p => [r.title, new Date(r.at).toLocaleString('zh-TW'), p.name, p.c, p.n, p.s]))))), '場次明細');
@@ -1534,7 +1534,7 @@ async function createGame(quiz, pubId) {
       let boardId = null;
       if (Board.on()) {
         boardId = rand(10); g.board = true;
-        try { const ro = rosterList((await Board.load()).roster); if (ro.length) g.roster = ro; } catch (e) {}
+        try { const ro = boardNames((await Board.load()).runs).sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant')); if (ro.length) g.roster = ro; } catch (e) {}
       }
       await be.set('games/' + pin, g);
       await be.set('secrets/' + pin, { remoteToken: token });
@@ -1775,7 +1775,7 @@ async function viewGame(pin) {
     if (st.phase === 'question') html += '<button class="sbtn" data-a="add">+10 秒</button><button class="sbtn go" data-a="next">立即截止</button>';
     if (st.phase === 'reveal') { const sc = TYPES[eng.q().type].scored; html += '<button class="sbtn go" data-a="next">' + (sc ? '看排行榜 ▶' : st.qIndex + 1 < N ? '下一題 ▶' : '看最終結果 ▶') + '</button>'; }
     if (st.phase === 'board') html += '<button class="sbtn go" data-a="next">' + (st.qIndex + 1 < N ? '下一題 ▶' : '看最終結果 ▶') + '</button>';
-    if (st.phase === 'end') html += (sess.board ? '<a class="sbtn" href="#/board" target="_blank" style="text-decoration:none">🏆 總積分榜</a>' : '') + '<button class="sbtn" data-a="again">再玩一次</button><button class="sbtn go" data-a="close">關閉房間</button>';
+    if (st.phase === 'end') html += (sess.board ? '<a class="sbtn" href="#/host" target="_blank" style="text-decoration:none">🏆 看總積分榜</a>' : '') + '<button class="sbtn" data-a="again">再玩一次</button><button class="sbtn go" data-a="close">關閉房間</button>';
     $('#hctl').innerHTML = html;
     const sel = $('#tmsel');
     if (sel) sel.onchange = () => { const cur = eng.teams(); eng.setTeams(+sel.value, cur ? cur.names : [], cur ? cur.cap : (savedTeams() || {}).cap); sel.blur(); };
