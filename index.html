@@ -71,6 +71,23 @@ textarea.in{resize:vertical}
 .acct{font-size:.9rem;color:var(--muted);max-width:18em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib{max-width:1040px;margin:0 auto;padding:1.4rem 1.2rem 4rem}
 .lib h1{font-size:1.5rem;margin:.2rem 0 1rem}
+.boardbar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fff;border:1.5px solid var(--line);border-radius:.9rem;padding:.7rem 1rem;margin-bottom:1rem}
+.bchk{display:flex;align-items:center;gap:.4em;cursor:pointer}
+.bd h2{margin:1.6rem 0 .4rem}
+.bd-wrap{overflow:auto;background:#fff;border:1.5px solid var(--line);border-radius:.9rem}
+.bd-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.bd-table th,.bd-table td{padding:.5em .7em;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
+.bd-table th{background:#f4f6fb;font-size:.85em;position:sticky;top:0}
+.bd-table .l{text-align:left}
+.bd-table .cat{font-size:.9em;color:#555;max-width:9em;overflow:hidden;text-overflow:ellipsis}
+.bd-table tr.zero{opacity:.5}
+.bd-table small{opacity:.55}
+.runs{display:flex;flex-direction:column;gap:.4rem}
+.run{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:.7rem;padding:.5rem .8rem}
+.rost{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem;max-height:52vh;overflow:auto;padding:.2rem}
+.rbtn{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:.7em;padding:.7em .4em;font-size:1.05rem;font-weight:700;cursor:pointer}
+.rbtn:disabled{opacity:.35;text-decoration:line-through;cursor:not-allowed}
+.rmiss{text-align:center;color:var(--accent);font-size:.9rem}
 .lib-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.2rem}
 .resume{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;background:#fff0e8;border:1.5px solid #ffc7ad;border-radius:.9rem;padding:.8rem 1rem;margin-bottom:1rem}
 .resume .sp{flex:1}
@@ -732,6 +749,63 @@ const Cloud = {
   },
 };
 function isUntouchedSample(q) { return q.title === SAMPLE_TITLE && q.questions.length === 7 && !q.pubId; }
+
+/* ================= 總積分榜：跨多場活動累計答對題數 ================= */
+const BOARD_PATH = 'library/board';
+const rosterList = text => Array.from(new Set(String(text || '').split(/[\n,，、\t;；]+/).map(s => s.trim().slice(0, 12)).filter(Boolean)));
+const Board = {
+  on() { try { return localStorage.getItem('feida-board-on') === '1'; } catch (e) { return false; } },
+  setOn(v) { try { localStorage.setItem('feida-board-on', v ? '1' : '0'); } catch (e) {} },
+  _local() { try { return JSON.parse(localStorage.getItem('feida-board')) || {}; } catch (e) { return {}; } },
+  _save(v) { try { localStorage.setItem('feida-board', JSON.stringify(v)); } catch (e) {} },
+  async raw() {
+    if (CFG) { const be = await getBackend('host'); return (await be.get(BOARD_PATH)) || {}; }
+    return this._local();
+  },
+  async load() {
+    const v = await this.raw();
+    const runs = Object.keys(v.runs || {}).map(id => Object.assign({}, v.runs[id], { id, per: toArr(v.runs[id].per) })).sort((a, b) => (a.at || 0) - (b.at || 0));
+    return { roster: String(v.roster || ''), runs };
+  },
+  async setRoster(text) {
+    if (CFG) { const be = await getBackend('host'); return be.set(BOARD_PATH + '/roster', text); }
+    const v = this._local(); v.roster = text; this._save(v);
+  },
+  async putRun(id, run) {
+    if (CFG) { const be = await getBackend('host'); return be.set(BOARD_PATH + '/runs/' + id, run); }
+    const v = this._local(); v.runs = v.runs || {}; v.runs[id] = run; this._save(v);
+  },
+  async delRun(id) {
+    if (CFG) { const be = await getBackend('host'); return be.remove(BOARD_PATH + '/runs/' + id); }
+    const v = this._local(); if (v.runs) delete v.runs[id]; this._save(v);
+  },
+  async clearRuns() {
+    if (CFG) { const be = await getBackend('host'); return be.remove(BOARD_PATH + '/runs'); }
+    const v = this._local(); delete v.runs; this._save(v);
+  },
+};
+const catLabel = t => { t = String(t || ''); const i = t.indexOf('｜'); return i >= 0 ? t.slice(i + 1) : t; };
+// 同一分類玩很多次只取每位同學最好的一次，重玩練習不會灌水
+function boardAgg(runs, rosterNames) {
+  const cats = Array.from(new Set(runs.map(r => r.title))).sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant', { numeric: true }));
+  const map = {};
+  const get = n => map[n] || (map[n] = { name: n, by: {}, c: 0, n: 0, s: 0 });
+  (rosterNames || []).forEach(get);
+  runs.forEach(r => r.per.forEach(p => {
+    if (!p || !p.name) return;
+    const st = get(p.name), cur = st.by[r.title];
+    if (!cur || p.c > cur.c || (p.c === cur.c && p.s > cur.s)) st.by[r.title] = { c: p.c || 0, n: p.n || 0, s: p.s || 0 };
+  }));
+  const rows = Object.keys(map).map(k => { const st = map[k]; Object.keys(st.by).forEach(t => { st.c += st.by[t].c; st.n += st.by[t].n; st.s += st.by[t].s; }); return st; });
+  rows.sort((a, b) => b.c - a.c || b.s - a.s || String(a.name).localeCompare(String(b.name)));
+  rows.forEach((r, i) => { const p = rows[i - 1]; r.rank = p && p.c === r.c && p.s === r.s ? p.rank : i + 1; });
+  return { cats, rows };
+}
+function recordBoard(sess, players, next) {
+  if (!sess || !sess.board) return;
+  const per = Object.keys(next).filter(u => players[u]).map(u => ({ name: players[u].name, c: next[u].c || 0, n: next[u].n || 0, s: next[u].score || 0 }));
+  Board.putRun(sess.board, { title: (sess.quiz && sess.quiz.title) || '未命名題組', at: sess.boardAt || Date.now(), per }).catch(e => toast('總積分榜寫入失敗：' + e.message, 4500));
+}
 const HostSess = {
   get() { try { return JSON.parse(localStorage.getItem('feida-host')); } catch (e) { return null; } },
   save(s) { localStorage.setItem('feida-host', JSON.stringify(s)); },
@@ -946,6 +1020,7 @@ async function route() {
     if (r === '' || r === 'join') return await viewJoin(a);
     if (r === 'play') return await viewPlay(a);
     if (r === 'host') return await viewLibrary();
+    if (r === 'board') return await viewBoard();
     if (r === 'edit') return await viewEditor(a);
     if (r === 'game') return await viewGame(a);
     if (r === 'present') return await viewPresent(a);
@@ -965,6 +1040,7 @@ async function viewJoin(pin) {
     '<form class="jcard" id="jf" autocomplete="off">' +
       '<div id="s1"><input class="in big" id="pin" inputmode="numeric" maxlength="7" placeholder="活動 PIN" value="' + esc(pin || '') + '"></div>' +
       '<div id="s2" class="hidden"><div class="muted" style="text-align:center" id="gt"></div><input class="in name" id="nm" maxlength="12" placeholder="你的暱稱"></div>' +
+      '<div id="s3" class="hidden"></div>' +
       '<div class="jerr" id="je"></div>' +
       '<button class="btn primary" id="jb">下一步</button>' +
     '</form>' +
@@ -984,11 +1060,37 @@ async function viewJoin(pin) {
       if (await be.get('games/' + p + '/kicked/' + be.uid)) { err('你已被講師移出這場活動'); return; }
       if (await be.get('games/' + p + '/players/' + be.uid)) { location.hash = '#/play/' + p; return; }
       okPin = p; stage = 2;
-      $('#s1').classList.add('hidden'); $('#s2').classList.remove('hidden');
-      $('#gt').textContent = 'PIN ' + fmtPin(p) + '　·　取一個暱稱吧';
-      $('#jb').textContent = '加入！'; $('#nm').focus();
+      $('#s1').classList.add('hidden');
+      const ro = toArr(await be.get('games/' + p + '/roster')).filter(x => typeof x === 'string' && x);
+      if (ro.length) { $('#jb').classList.add('hidden'); return showRoster(ro); }
+      showNick();
     } catch (e) { err('連線失敗：' + e.message); }
     finally { $('#jb').disabled = false; }
+  }
+  function showNick(label) {
+    $('#s3').classList.add('hidden'); $('#s2').classList.remove('hidden'); $('#jb').classList.remove('hidden');
+    $('#gt').textContent = 'PIN ' + fmtPin(okPin) + '　·　' + (label || '取一個暱稱吧');
+    $('#jb').textContent = '加入！'; $('#nm').focus();
+  }
+  async function showRoster(ro) {
+    let used = new Set();
+    try { const pl = (await be.get('games/' + okPin + '/players')) || {}; Object.keys(pl).forEach(u => { if (u !== be.uid && pl[u] && pl[u].name) used.add(pl[u].name); }); } catch (e) {}
+    $('#s3').classList.remove('hidden');
+    $('#s3').innerHTML = '<div class="muted" style="text-align:center">PIN ' + fmtPin(okPin) + '　·　點選你的名字</div><div class="rost">' +
+      ro.map(n => '<button type="button" class="rbtn" data-n="' + esc(n) + '"' + (used.has(n) ? ' disabled' : '') + '>' + esc(n) + '</button>').join('') +
+      '</div><a href="#" class="rmiss" id="rmiss">名單裡找不到我 →</a>';
+    $$('.rbtn', $('#s3')).forEach(b => b.onclick = () => joinAs(b.dataset.n, true));
+    $('#rmiss').onclick = e => { e.preventDefault(); stage = 2; showNick('輸入你的名字'); };
+  }
+  async function joinAs(name, fromRoster) {
+    err('');
+    try {
+      if (fromRoster) {
+        const pl = (await be.get('games/' + okPin + '/players')) || {};
+        if (Object.keys(pl).some(u => u !== be.uid && pl[u] && pl[u].name === name)) { err('「' + name + '」已經有人選了，請找老師確認'); showRoster(toArr(await be.get('games/' + okPin + '/roster'))); return; }
+      }
+      await be.set('games/' + okPin + '/players/' + be.uid, { name, at: TS }); location.hash = '#/play/' + okPin;
+    } catch (e2) { err('加入失敗：' + e2.message); $('#jb').disabled = false; }
   }
   $('#jf').onsubmit = async e => {
     e.preventDefault();
@@ -996,8 +1098,7 @@ async function viewJoin(pin) {
     const name = $('#nm').value.trim().slice(0, 12);
     if (!name) { err('請輸入暱稱'); return; }
     $('#jb').disabled = true;
-    try { await be.set('games/' + okPin + '/players/' + be.uid, { name, at: TS }); location.hash = '#/play/' + okPin; }
-    catch (e2) { err('加入失敗：' + e2.message); $('#jb').disabled = false; }
+    await joinAs(name, false);
   };
   if (pin) checkPin(pin); else $('#pin').focus();
 }
@@ -1168,10 +1269,14 @@ async function viewLibrary() {
   onCleanup(unsub);
   const list = Store.list();
   const sess = HostSess.get();
+  let bd = null; try { bd = await Board.load(); } catch (e) {}
+  const bdNames = bd ? rosterList(bd.roster).length : 0, bdRuns = bd ? bd.runs.length : 0;
   const fmtDate = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   app('<div class="topbar"><a href="#/" class="logo" style="text-decoration:none">飛<b>答</b></a><span class="muted">講師題庫</span><span class="sp"></span>' + accountHTML() + '</div>' +
     '<div class="lib">' +
     (sess && sess.pin ? '<div class="resume"><b>有一場活動還開著</b><span>PIN ' + fmtPin(sess.pin) + ' · ' + esc(sess.quiz.title) + '</span><span class="sp"></span><a class="btn primary sm" href="#/game/' + sess.pin + '">回到主持畫面</a><button class="btn sm" id="closeold">關閉它</button></div>' : '') +
+    '<div class="boardbar"><b>🏆 總積分榜</b><span class="muted">名單 ' + bdNames + ' 人 · 已累計 ' + bdRuns + ' 場</span><span class="sp"></span>' +
+      '<label class="bchk"><input type="checkbox" id="bon"' + (Board.on() ? ' checked' : '') + '> 開始活動時計入總積分榜</label><a class="btn sm" href="#/board">查看榜單 / 設定名單</a></div>' +
     '<h1>我的題組</h1>' +
     '<div class="lib-actions"><button class="btn primary" id="new">＋ 新增題組</button><button class="btn" id="impq">匯入 Excel / CSV 成新題組</button><button class="btn" id="impj">匯入題組備份 (.json)</button><button class="btn" id="tpl">下載題目範本</button><input type="file" id="fq" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods" class="hidden"><input type="file" id="fj" accept=".json" class="hidden"></div>' +
     (list.length ? '<div class="cards">' + list.map(q => {
@@ -1182,6 +1287,7 @@ async function viewLibrary() {
     '</div>');
   const be = await getBackend('host').catch(() => null);
   if ($('#closeold')) $('#closeold').onclick = async () => { if (be) await closeGame(be, sess.pin); HostSess.clear(); viewLibrary(); };
+  $('#bon').onchange = e => { Board.setOn(e.target.checked); toast(e.target.checked ? '之後開的活動會計入總積分榜' : '之後開的活動不計入總積分榜'); };
   $('#new').onclick = () => { const q = { id: rand(8), title: '新的題組', questions: [newQ('mc')] }; Store.put(q); location.hash = '#/edit/' + q.id; };
   $('#tpl').onclick = () => download('飛答題目範本.csv', '﻿' + TEMPLATE_CSV, 'text/csv;charset=utf-8');
   $('#impq').onclick = () => $('#fq').click();
@@ -1209,6 +1315,45 @@ async function viewLibrary() {
   $$('[data-ppt]').forEach(b => b.onclick = () => pptDialog(Store.get(b.dataset.ppt)));
   $$('[data-exp]').forEach(b => b.onclick = () => { const q = Store.get(b.dataset.exp); const c = Object.assign({}, q); delete c.pubId; download(q.title + '.flyquiz.json', JSON.stringify(c, null, 2), 'application/json'); });
   $$('[data-del]').forEach(b => b.onclick = async () => { const q = Store.get(b.dataset.del); if (await confirmBox('刪除題組', '確定要刪除「' + esc(q.title) + '」嗎？刪除後無法復原。', '刪除', true)) { Store.del(q.id); viewLibrary(); } });
+}
+
+/* ================= 講師：總積分榜 ================= */
+async function viewBoard() {
+  if (CFG) { app('<div class="center-msg"><div class="muted">載入總積分榜…</div></div>'); }
+  let bd; try { bd = await Board.load(); } catch (e) { app('<div class="center-msg"><h2>讀取失敗</h2><p class="muted">' + esc(e.message) + '</p><a class="btn" href="#/host">回題庫</a></div>'); return; }
+  const names = rosterList(bd.roster);
+  const { cats, rows } = boardAgg(bd.runs, names);
+  const fmtDate = t => t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const pct = r => r.n ? Math.round(r.c * 100 / r.n) + '%' : '–';
+  const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : k;
+  app('<div class="topbar"><a class="btn ghost sm" href="#/host">← 題庫</a><b>🏆 總積分榜</b><span class="sp"></span><button class="btn sm" id="bx"' + (rows.length ? '' : ' disabled') + '>匯出 Excel</button></div>' +
+    '<div class="lib bd">' +
+    '<p class="hint">依「答對題數」排名；同一分類重玩，只取每位同學最好的一次。答對數相同時，用總分決定先後。</p>' +
+    (rows.length && bd.runs.length ? '<div class="bd-wrap"><table class="bd-table"><thead><tr><th>名次</th><th class="l">姓名</th><th>答對</th><th>答題</th><th>正確率</th><th>總分</th>' + cats.map(t => '<th class="cat" title="' + esc(t) + '">' + esc(catLabel(t)) + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(r => '<tr class="' + (r.n ? '' : 'zero') + '"><td>' + (r.n ? medal(r.rank) : '–') + '</td><td class="l">' + esc(r.name) + '</td><td><b>' + r.c + '</b></td><td>' + r.n + '</td><td>' + pct(r) + '</td><td>' + r.s + '</td>' +
+        cats.map(t => { const x = r.by[t]; return '<td class="cat">' + (x ? x.c + '<small>/' + x.n + '</small>' : '–') + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>'
+      : '<div class="empty">還沒有成績。回到題庫，勾選「開始活動時計入總積分榜」後開一場活動，答完一題就會出現在這裡。</div>') +
+    '<h2>學員名單</h2><p class="hint">每行一位（或用逗號分隔）。學員加入活動時，從名單點選自己的名字，就能把不同分類的成績累計在同一個人身上。名單留空的話，就改用學員輸入的暱稱。</p>' +
+    '<textarea class="in" id="ro" rows="8" placeholder="王小明&#10;李小華&#10;陳大同">' + esc(names.join('\n')) + '</textarea>' +
+    '<div class="lib-actions" style="margin-top:.6rem"><button class="btn primary" id="rosave">儲存名單</button><span class="muted" id="rocount">' + names.length + ' 人</span></div>' +
+    '<h2>場次紀錄</h2>' +
+    (bd.runs.length ? '<div class="runs">' + bd.runs.slice().reverse().map(r => '<div class="run"><span><b>' + esc(catLabel(r.title)) + '</b></span><span class="muted">' + fmtDate(r.at) + ' · ' + r.per.length + ' 人</span><span class="sp"></span><button class="btn sm ghost danger" data-rd="' + esc(r.id) + '">移除這場</button></div>').join('') + '</div><div class="lib-actions" style="margin-top:.8rem"><button class="btn sm ghost danger" id="clr">清空全部成績（保留名單）</button></div>' : '<p class="muted">還沒有場次。</p>') +
+    '</div>');
+  $('#ro').oninput = () => { $('#rocount').textContent = rosterList($('#ro').value).length + ' 人'; };
+  $('#rosave').onclick = async () => { try { await Board.setRoster(rosterList($('#ro').value).join('\n')); toast('名單已儲存'); viewBoard(); } catch (e) { toast('儲存失敗：' + e.message, 4500); } };
+  $$('[data-rd]').forEach(b => b.onclick = async () => { if (await confirmBox('移除這場成績', '確定把這一場從總積分榜移除嗎？無法復原。', '移除', true)) { await Board.delRun(b.dataset.rd).catch(e => toast(e.message)); viewBoard(); } });
+  if ($('#clr')) $('#clr').onclick = async () => { if (await confirmBox('清空全部成績', '所有場次的成績都會刪除（學員名單保留）。無法復原。', '清空', true)) { await Board.clearRuns().catch(e => toast(e.message)); viewBoard(); } };
+  $('#bx').onclick = async () => {
+    try {
+      if (!window.XLSX) await loadScript('lib/xlsx.full.min.js');
+      const head = ['名次', '姓名', '答對題數', '答題數', '正確率', '總分'].concat(cats.map(catLabel));
+      const aoa = [head].concat(rows.map(r => [r.n ? r.rank : '', r.name, r.c, r.n, r.n ? r.c / r.n : '', r.s].concat(cats.map(t => r.by[t] ? r.by[t].c : ''))));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), '總積分榜');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['分類', '時間', '姓名', '答對', '答題', '分數']].concat([].concat.apply([], bd.runs.map(r => r.per.map(p => [r.title, new Date(r.at).toLocaleString('zh-TW'), p.name, p.c, p.n, p.s]))))), '場次明細');
+      XLSX.writeFile(wb, '總積分榜.xlsx');
+    } catch (e) { toast('匯出失敗：' + e.message, 4500); }
+  };
 }
 
 /* ================= 講師：編輯題組 ================= */
@@ -1385,9 +1530,15 @@ async function createGame(quiz, pubId) {
     try {
       if (await be.get('games/' + pin + '/state')) continue;
       const token = rand(12);
-      await be.set('games/' + pin, { hostUid: be.uid, title: q.title || '未命名題組', createdAt: TS, teams: savedTeams(), state: { phase: 'lobby', total: q.questions.length } });
+      const g = { hostUid: be.uid, title: q.title || '未命名題組', createdAt: TS, teams: savedTeams(), state: { phase: 'lobby', total: q.questions.length } };
+      let boardId = null;
+      if (Board.on()) {
+        boardId = rand(10); g.board = true;
+        try { const ro = rosterList((await Board.load()).roster); if (ro.length) g.roster = ro; } catch (e) {}
+      }
+      await be.set('games/' + pin, g);
       await be.set('secrets/' + pin, { remoteToken: token });
-      HostSess.save({ pin, quiz: q, perms: {}, token, pubId: pubId || null });
+      HostSess.save({ pin, quiz: q, perms: {}, token, pubId: pubId || null, board: boardId, boardAt: Date.now() });
       location.hash = '#/game/' + pin;
       return;
     } catch (e) { lastErr = e; }
@@ -1519,9 +1670,10 @@ class Engine {
         const streak = ok ? (prev.streak || 0) + 1 : 0;
         let pts = 0;
         if (ok) { const t = Math.max(0, Math.min(T, (a.at || 0) - st.startedAt)); pts = Math.round(1000 * (1 - t / T / 2)) * (q.double ? 2 : 1) + Math.min(streak - 1, 5) * 100; }
-        next[uid] = { score: (prev.score || 0) + pts, streak, last: { qid: st.qid, ok, pts, answered: !!a }, prevRank: prev.rank || 0 };
+        next[uid] = { score: (prev.score || 0) + pts, streak, c: (prev.c || 0) + (ok ? 1 : 0), n: (prev.n || 0) + 1, last: { qid: st.qid, ok, pts, answered: !!a }, prevRank: prev.rank || 0 };
       });
       Object.keys(next).sort((a, b) => next[b].score - next[a].score).forEach((uid, k) => { next[uid].rank = k + 1; upd['scores/' + uid] = next[uid]; });
+      recordBoard(this.s, players, next);
       const tc = this.teams();
       if (tc) upd['teamBoard'] = teamStandings(tc, players, uid => next[uid] ? next[uid].score : 0).map(r => ({ t: r.t, avg: r.avg, n: r.n, rank: r.rank }));
     }
@@ -1623,7 +1775,7 @@ async function viewGame(pin) {
     if (st.phase === 'question') html += '<button class="sbtn" data-a="add">+10 秒</button><button class="sbtn go" data-a="next">立即截止</button>';
     if (st.phase === 'reveal') { const sc = TYPES[eng.q().type].scored; html += '<button class="sbtn go" data-a="next">' + (sc ? '看排行榜 ▶' : st.qIndex + 1 < N ? '下一題 ▶' : '看最終結果 ▶') + '</button>'; }
     if (st.phase === 'board') html += '<button class="sbtn go" data-a="next">' + (st.qIndex + 1 < N ? '下一題 ▶' : '看最終結果 ▶') + '</button>';
-    if (st.phase === 'end') html += '<button class="sbtn" data-a="again">再玩一次</button><button class="sbtn go" data-a="close">關閉房間</button>';
+    if (st.phase === 'end') html += (sess.board ? '<a class="sbtn" href="#/board" target="_blank" style="text-decoration:none">🏆 總積分榜</a>' : '') + '<button class="sbtn" data-a="again">再玩一次</button><button class="sbtn go" data-a="close">關閉房間</button>';
     $('#hctl').innerHTML = html;
     const sel = $('#tmsel');
     if (sel) sel.onchange = () => { const cur = eng.teams(); eng.setTeams(+sel.value, cur ? cur.names : [], cur ? cur.cap : (savedTeams() || {}).cap); sel.blur(); };
