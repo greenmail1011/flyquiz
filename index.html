@@ -1331,7 +1331,7 @@ function boardHTML(bd) {
   const pct = r => r.n ? Math.round(r.c * 100 / r.n) + '%' : '–';
   const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : k;
   return '<div class="boardbar"><b>🏆 總積分榜</b><span class="muted">已累計 ' + bd.runs.length + ' 場 · ' + rows.length + ' 位同學</span><span class="sp"></span>' +
-    '<label class="bchk"><input type="checkbox" id="bon"' + (Board.on() ? ' checked' : '') + '> 開始活動時計入總積分榜</label><button class="btn sm" id="bx"' + (rows.length ? '' : ' disabled') + '>匯出 Excel</button></div>' +
+    '<label class="bchk"><input type="checkbox" id="bon"' + (Board.on() ? ' checked' : '') + '> 開始活動時計入總積分榜</label><button class="btn sm" id="bx"' + (rows.length ? '' : ' disabled') + '>匯出 Excel</button><button class="btn sm ghost danger" id="rst"' + (bd.runs.length ? '' : ' disabled') + '>重置總積分</button></div>' +
     (rows.length ? '<div class="bd-wrap"><table class="bd-table"><thead><tr><th>名次</th><th class="l">姓名</th><th>答對</th><th>答題</th><th>正確率</th><th>總分</th>' + cats.map(t => '<th class="cat" title="' + esc(t) + '">' + esc(catLabel(t)) + '</th>').join('') + '</tr></thead><tbody>' +
       rows.map(r => '<tr><td>' + medal(r.rank) + '</td><td class="l">' + esc(r.name) + '</td><td><b>' + r.c + '</b></td><td>' + r.n + '</td><td>' + pct(r) + '</td><td>' + r.s + '</td>' +
         cats.map(t => { const x = r.by[t]; return '<td class="cat">' + (x ? x.c + '<small>/' + x.n + '</small>' : '–') + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>' +
@@ -1343,7 +1343,9 @@ function bindBoard(bd, rerender) {
   const { cats, rows } = boardAgg(bd.runs, []);
   $('#bon').onchange = e => { Board.setOn(e.target.checked); toast(e.target.checked ? '之後開的活動會計入總積分榜' : '之後開的活動不計入總積分榜'); };
   $$('[data-rd]').forEach(b => b.onclick = async () => { if (await confirmBox('移除這場成績', '確定把這一場從總積分榜移除嗎？無法復原。', '移除', true)) { await Board.delRun(b.dataset.rd).catch(e => toast(e.message)); rerender(); } });
-  if ($('#clr')) $('#clr').onclick = async () => { if (await confirmBox('清空全部成績', '所有場次的成績都會刪除。無法復原。', '清空', true)) { await Board.clearRuns().catch(e => toast(e.message)); rerender(); } };
+  const reset = async () => { if (await confirmBox('重置總積分', '所有同學、所有場次的累計成績都會清空，從 0 重新開始。無法復原。<br>建議先按「匯出 Excel」留一份。', '全部清空', true)) { await Board.clearRuns().catch(e => toast(e.message)); toast('總積分已重置'); rerender(); } };
+  $('#rst').onclick = reset;
+  if ($('#clr')) $('#clr').onclick = reset;
   $('#bx').onclick = async () => {
     try {
       if (!window.XLSX) await loadScript('lib/xlsx.full.min.js');
