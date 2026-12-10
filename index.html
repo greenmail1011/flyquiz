@@ -519,11 +519,12 @@ function makeLocal() {
 }
 
 let fbLoading = null;
+// 先用自己網站上的 Firebase 程式庫（有快取、不用連到 Google 下載），失敗才退回 gstatic
 function loadFirebase() {
   if (!fbLoading) {
-    const base = 'https://www.gstatic.com/firebasejs/10.14.1/';
-    fbLoading = loadScript(base + 'firebase-app-compat.js')
+    const load = base => loadScript(base + 'firebase-app-compat.js')
       .then(() => Promise.all([loadScript(base + 'firebase-auth-compat.js'), loadScript(base + 'firebase-database-compat.js')]));
+    fbLoading = load('lib/').catch(() => load('https://www.gstatic.com/firebasejs/10.14.1/'));
   }
   return fbLoading;
 }
@@ -2007,6 +2008,7 @@ async function viewRemote(pin, token) {
 window.addEventListener('hashchange', route);
 route();
 })();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 </script>
 </body>
 </html>
